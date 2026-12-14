@@ -250,7 +250,8 @@ const projectMetrics = {
 const themeButton = document.querySelector("#theme");
 function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
-    themeButton.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+    themeButton.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+    themeButton.title = themeButton.getAttribute("aria-label");
     themeButton.setAttribute("aria-pressed", String(theme === "dark"));
 }
 let theme = "light";
@@ -274,10 +275,11 @@ function element(tag, text, className) {
     return node;
 }
 function openDetails(button, title) {
-    trigger = button;
+    if (!dialog.open) trigger = button;
     document.querySelector("#detail-title").textContent = title;
     body.replaceChildren();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
     closeButton.focus();
 }
 document.querySelectorAll("[data-stage]").forEach(button => {
@@ -540,7 +542,11 @@ document.querySelectorAll("[data-implementation]")
 
             if (code) {
 
-                body.append(code.cloneNode(true));
+                const diagram=element('div','','code-flow');
+                lanes.implementation[index][1].split(' → ').forEach((part,i)=>{if(i)diagram.append(element('span','→','arrow'));diagram.append(element('span',part,'node'));});
+                body.append(diagram);
+                const copy=element('button','Copy code','copy-code');copy.type='button';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(code.textContent);copy.textContent='Copied';}catch{copy.textContent='Select code to copy';}});body.append(copy);
+                const preview=code.cloneNode(true);const raw=preview.textContent;const target=preview.querySelector('code');if(target){target.replaceChildren();raw.split('\n').forEach((line,i)=>{const row=element('span','','code-line');const num=element('span',String(i+1),'line-number');num.setAttribute('aria-hidden','true');row.append(num);const tokens=line.split(/(\b(?:SELECT|FROM|WHERE|JOIN|AS|AND|OR|WITH|CASE|WHEN|THEN|END|def|return|if|else|import|for|in|raise|True|False)\b)/gi);tokens.forEach((token,k)=>row.append(k%2?element('span',token,'code-keyword'):document.createTextNode(token)));target.append(row);});}body.append(preview);
 
             }
 
@@ -612,3 +618,53 @@ document.querySelectorAll(".resume-link").forEach(button => {
     });
 
 });
+// Overview diagrams and drill-down navigation.
+const overviewTitles = {architecture:'System architecture',dataset:'Dataset distribution',performance:'Engineering performance & scale',implementation:'Technical implementation',decisions:'Engineering decisions & limitations'};
+const back = document.querySelector('#overview-back');
+let activeOverview = null;
+const lanes = {
+ architecture:[['Batch ELT','CSV → Python validation → AWS S3 → Snowflake RAW → dbt staging → dimensions / facts / marts'],['Review intelligence','Staged reviews → OpenRouter enrichment & embeddings → Snowflake AI → RAG / guarded Text-to-SQL'],['Separate CDC demonstration','MySQL binlog → Python collector → S3 JSONL + checkpoint'],['Orchestration','Airflow / Docker → RAW reload → core dbt build → enrich + embed → AI mart']],
+ implementation:[['Incremental fact','Source changes → incremental SQL → fact model'],['SCD Type 2','Restaurant changes → dbt snapshot → history'],['Airflow','Task dependencies → ordered execution'],['SQL guard','Generated SQL → guard → reader role']],
+ decisions:[['Efficiency','Incremental processing → reduced reprocessing'],['Safety','SQL guard + reader role → restricted access'],['Evidence','Historical tests → sample-based AI evaluation'],['Scope','Portfolio demonstration → production guarantees not established']]
+};
+function overviewVisual(key){
+ const figure=element('figure','','overview-visual');
+ if(key==='dataset'){
+  const values=[22998179,10000000,1179936,371561,300000,148541,100000], names=['Order items','Orders','Menu','Food','Reviews','Restaurants','Users'];
+  const colors=['#08786d','#3975a8','#b87928','#875ba8','#b64d65','#627a42','#74869a'];
+  let start=0; const stops=values.map((v,i)=>{const end=start+v/35098217*100;const stop=`${colors[i]} ${start}% ${end}%`;start=end;return stop;});
+  const pie=element('div','','dataset-pie');pie.style.background=`conic-gradient(${stops.join(',')})`;pie.setAttribute('aria-hidden','true');figure.append(pie);
+  const legend=element('div','','dataset-legend');names.forEach((n,i)=>{const row=element('div','');const dot=element('i','');dot.style.background=colors[i];row.append(dot,element('span',`${n} · ${(values[i]/35098217*100).toFixed(2)}%`));legend.append(row);});figure.append(legend);
+ }else if(key==='performance'){
+  const grid=element('div','','detail-grid');[['35.09M','Source rows'],['60.35s','Historical dbt build'],['35/35','Successful dbt nodes'],['2.1809','Historical warehouse credits']].forEach(([v,l])=>{const card=element('div','','stat');card.append(element('strong',v),element('span',l));grid.append(card);});figure.append(grid);
+ }else{
+  lanes[key].forEach(([title,flow])=>{const lane=element('div','','overview-lane');lane.append(element('h4',title));const nodes=element('div','','overview-nodes');flow.split(' → ').forEach((n,i)=>{if(i)nodes.append(element('span','→','arrow'));nodes.append(element('span',n,'node'));});lane.append(nodes);figure.append(lane);});
+ }
+ figure.append(element('figcaption',key==='architecture'?'Explanatory architecture; CDC is a separate demonstration.':'Overview based on existing portfolio evidence.','note'));return figure;
+}
+function showOverview(key,button){
+ activeOverview=key;openDetails(button,overviewTitles[key]);dialog.classList.add('overview-dialog');back.hidden=true;
+ if(key!=='implementation') body.append(overviewVisual(key));const source=document.querySelector('#overview-'+key);const content=source.firstElementChild.cloneNode(true);body.append(content);if(key==='dataset')body.append(source.lastElementChild.cloneNode(true));
+ // Original hidden buttons retain their existing detail handlers.
+ content.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{const attr=['architecture','metric','implementation'].find(a=>b.hasAttribute('data-'+a));if(!attr)return;source.querySelector(`[data-${attr}="${b.getAttribute('data-'+attr)}"]`).click();back.hidden=false;}));
+}
+document.querySelectorAll('[data-overview]').forEach(b=>b.addEventListener('click',()=>showOverview(b.dataset.overview,b)));
+back.addEventListener('click',()=>{dialog.classList.remove('architecture-dialog','implementation-dialog');showOverview(activeOverview,trigger);});
+dialog.addEventListener('close',()=>{activeOverview=null;back.hidden=true;dialog.classList.remove('overview-dialog');});
+const navToggle=document.querySelector('#nav-toggle'), mainNav=document.querySelector('#main-nav');
+function closeNav(){navToggle.setAttribute('aria-expanded','false');mainNav.classList.remove('nav-open');}
+navToggle.addEventListener('click',()=>{const open=navToggle.getAttribute('aria-expanded')!=='true';navToggle.setAttribute('aria-expanded',String(open));mainNav.classList.toggle('nav-open',open);});
+mainNav.querySelectorAll('a').forEach(a=>a.addEventListener('click',closeNav));
+const header=document.querySelector('header');if('ResizeObserver' in window)new ResizeObserver(()=>document.documentElement.style.setProperty('--header-height',`${header.offsetHeight+12}px`)).observe(header);
+// Active navigation and keyboard dismissal.
+const navLinks=[...mainNav.querySelectorAll('a')];
+function highlightSection(){let current=null;for(const link of navLinks){const section=document.querySelector(link.hash);if(section&&section.getBoundingClientRect().top<=header.offsetHeight+45)current=link;}navLinks.forEach(link=>{if(link===current)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');});}
+window.addEventListener('scroll',highlightSection,{passive:true});highlightSection();
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&mainNav.classList.contains('nav-open')){closeNav();navToggle.focus();}});
+// Connected, scalable architecture diagram with optional zoom.
+const originalOverviewVisual=overviewVisual;
+overviewVisual=function(key){if(key!=='architecture')return originalOverviewVisual(key);const figure=element('figure','','overview-visual');const wrap=element('div','','diagram-scroll');wrap.tabIndex=0;wrap.setAttribute('aria-label','Scrollable architecture diagram');const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 760 550');svg.setAttribute('class','overview-svg');svg.setAttribute('role','img');svg.setAttribute('aria-label','Batch ingestion branches into dimensional analytics and review intelligence; CDC is separate.');
+function add(tag,attrs,text){const n=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,v));if(text)n.textContent=text;svg.append(n);return n;}
+function box(x,y,w,h,lines){add('rect',{x,y,width:w,height:h,rx:8,fill:'var(--panel)',stroke:'var(--accent)'});lines.forEach((line,i)=>add('text',{x:x+w/2,y:y+20+i*17,'text-anchor':'middle',fill:'var(--text)','font-size':13},line));}
+function arrow(d,x,y){add('path',{d,fill:'none',stroke:'var(--accent)','stroke-width':2});add('path',{d:`M${x-5} ${y-7} L${x} ${y} L${x+5} ${y-7}`,fill:'none',stroke:'var(--accent)','stroke-width':2});}
+box(250,10,260,42,['7 CSV datasets · 35.09M rows']);box(250,68,260,42,['Python validation → AWS S3']);box(250,126,260,42,['Snowflake RAW · COPY INTO']);box(250,184,260,42,['dbt staging']);[52,110,168].forEach(y=>arrow(`M380 ${y} V${y+16}`,380,y+16));arrow('M380 226 V240 H190 V256',190,256);arrow('M380 240 H570 V256',570,256);box(20,256,340,60,['Dimensional analytics','Facts · dimensions · SCD Type 2']);box(400,256,340,60,['Review intelligence','OpenRouter enrichment · embeddings']);arrow('M190 316 V332',190,332);arrow('M570 316 V332',570,332);box(20,332,340,60,['Analytics marts','Reporting']);box(400,332,340,60,['Snowflake AI · vector retrieval','RAG · guarded Text-to-SQL']);box(20,414,720,48,['Orchestration: Airflow / Docker · dbt tests · audit logging']);box(20,480,720,60,['Separate CDC demonstration (not connected to batch)','MySQL binlog → Python collector → S3 JSONL + checkpoint']);wrap.append(svg);const zoom=element('button','Enlarge diagram','diagram-zoom');zoom.type='button';zoom.setAttribute('aria-pressed','false');zoom.addEventListener('click',()=>{const on=wrap.classList.toggle('zoomed');zoom.textContent=on?'Fit diagram':'Enlarge diagram';zoom.setAttribute('aria-pressed',String(on));});figure.append(zoom,wrap,element("figcaption","CDC is a separate demonstration; orchestration coordinates the batch and AI workflows.","note"));return figure;};
